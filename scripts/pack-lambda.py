@@ -20,7 +20,7 @@ with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zipf:
     for d in include_dirs:
         full_d = os.path.join(base_dir, d)
         for root, dirs, files in os.walk(full_d):
-            if "/.git" in root or "/test" in root or "/__pycache__" in root:
+            if "/.git" in root or "/test" in root or "/__pycache__" in root or "/@supabase" in root or "/supabase" in root:
                 continue
             for file in files:
                 if file.endswith((".md", ".map", ".txt", ".ts")) and "node_modules" in root:
