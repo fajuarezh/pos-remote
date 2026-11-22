@@ -9,7 +9,7 @@ zip_path = os.path.join(dist_dir, "pos-remote-lambda.zip")
 print("Empaquetando Lambda en:", zip_path)
 
 include_dirs = ["src", "node_modules"]
-include_files = ["package.json"]
+include_files = ["package.json", "index.js"]
 
 with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zipf:
     for f in include_files:
