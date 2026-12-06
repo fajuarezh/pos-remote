@@ -22,8 +22,8 @@ if (!code || !name || !pin) {
   process.exit(1);
 }
 
-if (!/^\d{4,10}$/.test(String(pin).trim())) {
-  console.error('Error: El PIN debe contener solo digitos numericos (entre 4 y 10 digitos).');
+if (!/^\d{6,10}$/.test(String(pin).trim())) {
+  console.error('Error: El PIN debe contener solo digitos numericos (entre 6 y 10 digitos).');
   process.exit(1);
 }
 
@@ -59,3 +59,4 @@ try {
   client.release();
   await pool.end();
 }
+

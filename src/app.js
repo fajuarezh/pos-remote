@@ -10,10 +10,23 @@ const app = express();
 
 const isTest = process.env.NODE_ENV === 'test';
 
+const allowedOrigins = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean)
+  : [];
+
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(helmet());
-app.use(cors());
+app.use(cors({
+  origin: (origin, callback) => {
+    if (!origin || isTest || allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+    const err = new Error('Bloqueado por politica CORS');
+    err.status = 403;
+    return callback(err);
+  },
+}));
 app.use(express.json({ limit: '10mb' }));
 
 const globalLimiter = rateLimit({
@@ -55,7 +68,10 @@ app.use((err, req, res, _next) => {
     status,
     error: err.message
   }));
-  res.status(status).json({ ok: false, error: err.message || 'Error interno del servidor remoto' });
+  const publicError = status >= 500 && process.env.NODE_ENV === 'production'
+    ? 'Error interno del servidor remoto'
+    : (err.message || 'Error interno del servidor remoto');
+  res.status(status).json({ ok: false, error: publicError });
 });
 
 export default app;

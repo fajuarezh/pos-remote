@@ -5,6 +5,11 @@ import { authenticateDevice } from '../middleware/auth.js';
 const router = Router();
 router.use(authenticateDevice);
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PAYMENT_METHODS = new Set(['cash', 'yape', 'plin', 'credit']);
+const isUuid = (v) => typeof v === 'string' && UUID_RE.test(v.trim());
+const isNonNegInt = (v) => Number.isInteger(v) && v >= 0;
+
 router.post('/products', async (req, res, next) => {
   const { store_id, products } = req.body ?? {};
   if (store_id && store_id !== req.store_id) {
@@ -24,12 +29,18 @@ router.post('/products', async (req, res, next) => {
     await client.query('BEGIN');
 
     for (const prod of products) {
-      if (!prod.id || !prod.name) {
-        rejected.push({ id: prod.id, message: 'ID y nombre son obligatorios' });
+      if (!isUuid(prod?.id) || typeof prod?.name !== 'string' || !prod.name.trim()) {
+        rejected.push({ id: prod?.id, message: 'id UUID valido y nombre son obligatorios' });
         continue;
       }
 
-      const barcode = prod.barcode && String(prod.barcode).trim() !== '' ? String(prod.barcode).trim() : null;
+      const unitPrice = Number(prod.unit_price_cents ?? 0);
+      if (!isNonNegInt(unitPrice)) {
+        rejected.push({ id: prod.id, message: 'unit_price_cents debe ser entero >= 0' });
+        continue;
+      }
+
+      const barcode = prod.barcode && String(prod.barcode).trim() !== '' ? String(prod.barcode).trim().slice(0, 50) : null;
 
       if (barcode) {
         const { rows: existingBarcode } = await client.query(
@@ -51,10 +62,11 @@ router.post('/products', async (req, res, next) => {
         }
       }
 
-      const category = prod.category && String(prod.category).trim() ? String(prod.category).trim() : 'Otros';
-      const unitPrice = Number(prod.unit_price_cents ?? 0);
-      const isActive = Boolean(prod.is_active);
-      const updatedAt = prod.updated_at ? new Date(prod.updated_at) : new Date();
+      const category = prod.category && String(prod.category).trim() ? String(prod.category).trim().slice(0, 100) : 'Otros';
+      const isActive = prod.is_active === true || prod.is_active === 1 || prod.is_active === '1';
+      const updatedAt = prod.updated_at && !Number.isNaN(new Date(prod.updated_at).getTime())
+        ? new Date(prod.updated_at)
+        : new Date();
 
       await client.query(
         `INSERT INTO cloud_products (
@@ -103,8 +115,8 @@ router.post('/prices', async (req, res, next) => {
     await client.query('BEGIN');
 
     for (const item of prices) {
-      if (item.local_id === undefined || !item.product_id) {
-        rejected.push({ id: item.local_id, message: 'local_id y product_id son obligatorios' });
+      if (!Number.isInteger(item?.local_id) || !isUuid(item?.product_id) || !isNonNegInt(Number(item?.unit_price_cents))) {
+        rejected.push({ id: item?.local_id, message: 'local_id entero, product_id UUID y unit_price_cents >= 0 son obligatorios' });
         continue;
       }
 
@@ -163,17 +175,33 @@ router.post('/sales', async (req, res, next) => {
     await client.query('BEGIN');
 
     for (const sale of sales) {
-      if (!sale.id || !sale.sold_at || sale.total_cents === undefined) {
-        rejected.push({ id: sale.id, message: 'Cabecera de venta incompleta' });
+      if (!isUuid(sale?.id) || !sale?.sold_at || Number.isNaN(new Date(sale.sold_at).getTime()) || !isNonNegInt(Number(sale?.total_cents))) {
+        rejected.push({ id: sale?.id, message: 'Cabecera de venta incompleta o invalida' });
         continue;
       }
 
-      const saleDate = sale.sale_date || sale.sold_at.slice(0, 10);
-      const paymentMethod = sale.payment_method || 'cash';
-      const amountPaid = Number(sale.amount_paid_cents ?? sale.total_cents);
-      const changeCents = Number(sale.change_cents ?? (amountPaid > sale.total_cents ? amountPaid - sale.total_cents : 0));
-      const creditBalance = Number(sale.credit_balance_cents ?? (paymentMethod === 'credit' ? sale.total_cents - amountPaid : 0));
+      const paymentMethod = PAYMENT_METHODS.has(sale.payment_method) ? sale.payment_method : 'cash';
+      const totalCents = Number(sale.total_cents);
+      const amountPaid = Number(sale.amount_paid_cents ?? totalCents);
+      const changeCents = Number(sale.change_cents ?? (amountPaid > totalCents ? amountPaid - totalCents : 0));
+      const creditBalance = Number(sale.credit_balance_cents ?? (paymentMethod === 'credit' ? totalCents - amountPaid : 0));
       const status = sale.status === 'voided' ? 'voided' : 'completed';
+
+      if (!isNonNegInt(amountPaid) || !isNonNegInt(changeCents) || !isNonNegInt(creditBalance)) {
+        rejected.push({ id: sale.id, message: 'Montos de pago invalidos' });
+        continue;
+      }
+
+      if (status !== 'voided') {
+        const validNormal = paymentMethod !== 'credit' && amountPaid >= totalCents && changeCents === amountPaid - totalCents && creditBalance === 0;
+        const validCredit = paymentMethod === 'credit' && amountPaid <= totalCents && changeCents === 0 && creditBalance === totalCents - amountPaid;
+        if (!validNormal && !validCredit) {
+          rejected.push({ id: sale.id, message: 'Incoherencia entre total, monto pagado, vuelto y saldo credito' });
+          continue;
+        }
+      }
+
+      const saleDate = sale.sale_date || sale.sold_at.slice(0, 10);
       const voidedAt = status === 'voided' ? (sale.voided_at ? new Date(sale.voided_at) : new Date()) : null;
       const voidReason = status === 'voided' ? (sale.void_reason || 'Anulado en POS') : null;
 
@@ -184,13 +212,16 @@ router.post('/sales', async (req, res, next) => {
            status, voided_at, void_reason, received_at, server_updated_at
          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW())
          ON CONFLICT (store_id, id) DO UPDATE
-           SET status = EXCLUDED.status,
+           SET amount_paid_cents = EXCLUDED.amount_paid_cents,
+               change_cents = EXCLUDED.change_cents,
+               credit_balance_cents = EXCLUDED.credit_balance_cents,
+               status = EXCLUDED.status,
                voided_at = EXCLUDED.voided_at,
                void_reason = EXCLUDED.void_reason,
                server_updated_at = NOW()`,
         [
           req.store_id, sale.id, req.device_id, saleDate, new Date(sale.sold_at),
-          sale.total_cents, paymentMethod, amountPaid, changeCents, creditBalance,
+          totalCents, paymentMethod, amountPaid, changeCents, creditBalance,
           status, voidedAt, voidReason
         ]
       );

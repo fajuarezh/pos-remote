@@ -20,10 +20,10 @@ export async function authenticateDevice(req, res, next) {
              s.code AS store_code, s.name AS store_name, s.status AS store_status
         FROM store_devices sd
         JOIN stores s ON s.id = sd.store_id
-       WHERE sd.sync_token_hash = $1 OR sd.sync_token_hash = $2
+       WHERE sd.sync_token_hash = $1
        LIMIT 1
     `;
-    const { rows } = await pool.query(query, [tokenHash, rawToken]);
+    const { rows } = await pool.query(query, [tokenHash]);
 
     if (rows.length === 0) {
       return res.status(401).json({ ok: false, error: 'Token de sincronizacion no valido' });

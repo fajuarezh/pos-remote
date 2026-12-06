@@ -21,6 +21,14 @@ test.before(async () => {
 
 test.after(async () => {
   await new Promise((resolve) => server.close(resolve));
+  const client = await pool.connect();
+  try {
+    await client.query('DELETE FROM cloud_sale_headers WHERE device_id = $1', [deviceId]);
+    await client.query('DELETE FROM cloud_product_price_history WHERE device_id = $1', [deviceId]);
+    await client.query('DELETE FROM store_devices WHERE id = $1', [deviceId]);
+  } finally {
+    client.release();
+  }
   await pool.end();
 });
 
@@ -341,4 +349,19 @@ test('9. Cambio remoto de PIN administrativo', async () => {
     })
   });
   assert.equal(resetRes.status, 200);
+});
+
+test('10. Rechaza hash directo como Bearer token y fechas BI invalidas', async () => {
+  const crypto = await import('node:crypto');
+  const tokenHash = crypto.createHash('sha256').update(syncToken).digest('hex');
+
+  const hashAsTokenRes = await fetch(`${baseUrl}/api/v1/bi/summary`, {
+    headers: { 'Authorization': `Bearer ${tokenHash}` }
+  });
+  assert.equal(hashAsTokenRes.status, 401);
+
+  const badDateRes = await fetch(`${baseUrl}/api/v1/bi/summary?from=invalid-date`, {
+    headers: { 'Authorization': `Bearer ${syncToken}` }
+  });
+  assert.equal(badDateRes.status, 400);
 });

@@ -9,9 +9,15 @@ export function getPool() {
     if (!process.env.DATABASE_URL) {
       throw new Error('Falta DATABASE_URL en las variables de entorno');
     }
+    const sslConfig = process.env.DATABASE_SSL === 'off'
+      ? false
+      : process.env.DATABASE_SSL_CA
+        ? { ca: process.env.DATABASE_SSL_CA, rejectUnauthorized: true }
+        : { rejectUnauthorized: process.env.DATABASE_SSL_REJECT_UNAUTHORIZED === 'true' };
+
     poolInstance = new pg.Pool({
       connectionString: process.env.DATABASE_URL,
-      ssl: process.env.DATABASE_SSL === 'off' ? false : { rejectUnauthorized: false },
+      ssl: sslConfig,
       max: Number(process.env.PG_MAX_POOL ?? (isLambda ? 2 : 5)),
       idleTimeoutMillis: 10000,
       connectionTimeoutMillis: 5000,

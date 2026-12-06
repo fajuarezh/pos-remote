@@ -14,12 +14,18 @@ function formatToDate(val, defaultVal) {
   return s;
 }
 
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 router.get('/summary', async (req, res, next) => {
   const { from, to } = req.query;
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima' }).format(new Date());
   const fromDate = formatToDate(from, todayStr);
   const toDate = formatToDate(to, todayStr);
+
+  if (!DATE_RE.test(fromDate) || !DATE_RE.test(toDate)) {
+    return res.status(400).json({ ok: false, error: 'Formato de fecha invalido. Use YYYY-MM-DD o YYYYMMDD' });
+  }
 
   const client = await pool.connect();
   try {

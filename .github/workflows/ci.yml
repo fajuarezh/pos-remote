@@ -1,0 +1,59 @@
+name: CI - POS Remote Backend
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: testpassword
+          POSTGRES_DB: pos_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:testpassword@localhost:5432/pos_test
+      DATABASE_SSL: off
+
+    steps:
+      - name: Checkout del codigo
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Auditoria de seguridad de dependencias
+        run: npm audit --omit=dev
+
+      - name: Aplicar migraciones SQL (001 a 005)
+        run: node src/db/migrate.js
+
+      - name: Sembrar bodega de desarrollo (BODEGA-001)
+        run: node scripts/seed-dev.js
+
+      - name: Ejecutar suite de tests de integracion
+        run: node --test test/remote.test.js
+
+      - name: Verificar empaquetado AWS Lambda ZIP
+        run: npm run build:lambda
