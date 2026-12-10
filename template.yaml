@@ -21,11 +21,12 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: pos-remote-backend-api
-      Handler: src/lambda.handler
+      Handler: index.handler
       CodeUri: ./dist/pos-remote-lambda.zip
       Environment:
         Variables:
           DATABASE_URL: !Ref DatabaseUrl
+          DATABASE_SSL: on
           NODE_ENV: production
       Events:
         HttpApiRoot:
